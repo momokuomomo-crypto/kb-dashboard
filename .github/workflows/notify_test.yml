@@ -1,0 +1,48 @@
+name: Notify (買い通知アプリにお知らせ・テスト)
+
+# 「買い通知」アプリ（notify/）に1件送る。ほかのプロジェクト（競艇など）からも project を付けて使う。Actions タブ（または API の workflow_dispatch）から実行する。
+#   title を空のまま実行 → テスト通知
+#   title（と body・url）を入れて実行 → そのお知らせ（例：作業完了の連絡「買い目ページに更新ボタンを付けました」）
+# 宛先と鍵は非公開の kb-project の config/notify.json（ARCHIVE_TOKEN で読む）。
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "通知のタイトル（空ならテスト通知）"
+        required: false
+      body:
+        description: "本文（省略可）"
+        required: false
+      url:
+        description: "通知を押したとき開くURL（省略時は買い目ページ。競馬以外は通知アプリ）"
+        required: false
+      project:
+        description: "どのプロジェクトからの通知か（タイトルの頭に【】で付く。例: 競艇・オートレース）"
+        required: false
+        default: "競馬"
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Send push
+        # 公開リポジトリの実行ログは誰でも読め、env: に入れた値はステップの見出しに表示される。
+        # 買い目（タイトル・本文）が外から見えないよう、入力はイベントのJSONからスクリプト内で読み、ログには出さない。
+        env:
+          ARCHIVE_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+        run: |
+          inp() { jq -r --arg k "$1" '.inputs[$k] // ""' "$GITHUB_EVENT_PATH"; }
+          TITLE="$(inp title)"; BODY="$(inp body)"; URL="$(inp url)"
+          NOTIFY_PROJECT="$(inp project)"; export NOTIFY_PROJECT="${NOTIFY_PROJECT:-競馬}"
+          export NOTIFY_CONFIG="$(curl -fsS -H "Authorization: Bearer $ARCHIVE_TOKEN" -H "Accept: application/vnd.github.raw" \
+            https://api.github.com/repos/momokuomomo-crypto/kb-project/contents/config/notify.json)"
+          cd notify && npm install --no-audit --no-fund --silent
+          if [ -n "$TITLE" ]; then node send.mjs --message "$TITLE" "$BODY" "$URL"; else node send.mjs --test; fi

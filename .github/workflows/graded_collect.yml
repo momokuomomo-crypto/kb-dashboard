@@ -1,0 +1,101 @@
+name: Graded Collect (重賞の入力フォルダ収集・旧方式)
+
+# 旧 kb-project 06_weekly_collect.yml を移したもの（06_02）。毎週火曜6:00（JST）に、直近1週間に確定した
+# JRA重賞の入力フォルダ（url.txt・確定オッズPDF）を非公開の kb-project develop の data/input/ に作り、
+# 続けて分析（ci_batch_runner）して data/output/ に蓄積する。コード・データは kb-project（非公開）。
+# push には [skip ci] を付け、kb-project 側の 06_pipeline_batch（非公開の無料枠を使う）を起動しない。
+# ログには OK／失敗だけを出す（詳細は kb-project の logs ブランチ）。
+
+on:
+  schedule:
+    - cron: "0 21 * * 1" # 火曜 6:00 JST
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "収集開始日（YYYY-MM-DD、省略時は昨日の6日前）"
+        required: false
+      to:
+        description: "収集終了日（YYYY-MM-DD、省略時は昨日）"
+        required: false
+
+concurrency:
+  group: kb-develop-writer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+    steps:
+      - name: Checkout private kb-project (develop)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -q pymupdf beautifulsoup4 requests playwright
+          python -m playwright install --with-deps chromium > /dev/null
+      - name: Collect graded races
+        id: collect
+        continue-on-error: true
+        working-directory: kb/scripts/06_pipeline
+        run: |
+          from="$(jq -r '.inputs.from // ""' "$GITHUB_EVENT_PATH")"; to="$(jq -r '.inputs.to // ""' "$GITHUB_EVENT_PATH")"
+          args=""
+          if [ -n "$from" ]; then args="$args --from $from"; fi
+          if [ -n "$to" ]; then args="$args --to $to"; fi
+          ../../runner/quiet.sh graded_collect python -m race_collector.main collect $args
+      - name: Commit input folders
+        id: commit_input
+        working-directory: kb
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git add data/input data/dashboard
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -q -m "data(06_02): 重賞レースの入力フォルダを自動収集 [skip ci]"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "after=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Run new race folders
+        id: run_batch
+        if: steps.commit_input.outputs.changed == 'true'
+        continue-on-error: true
+        working-directory: kb
+        run: runner/quiet.sh graded_batch python scripts/06_pipeline/ci_batch_runner.py "${{ steps.commit_input.outputs.before }}" "${{ steps.commit_input.outputs.after }}"
+      - name: Commit accumulated output and push (private develop)
+        if: always()
+        working-directory: kb
+        run: |
+          git add data/output
+          git diff --cached --quiet || git commit -q -m "chore(06_pipeline): analysis_all.csvへレース結果を蓄積 [skip ci]"
+          for i in 1 2 3; do git pull -q --rebase origin develop && git push -q origin HEAD:develop && { echo "保存しました"; exit 0; }; sleep 5; done
+          exit 1
+      - name: Save logs (private)
+        if: always()
+        run: kb/runner/save_logs.sh
+      - name: Fail workflow if any race failed
+        if: steps.collect.outcome == 'failure' || steps.run_batch.outcome == 'failure'
+        run: exit 1
+  pages:
+    needs: collect
+    if: always()
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit

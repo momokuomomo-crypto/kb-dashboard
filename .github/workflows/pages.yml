@@ -1,0 +1,81 @@
+name: Pages (暗号化ダッシュボードを公開)
+
+# 非公開の kb-project からページを組み立て、合言葉で暗号化して GitHub Pages に出す（kb-project runner/build_site.py）。
+#   site/（develop）：履歴・まとめ・シミュレーション・購入記録（bets.csv はページに埋め込み、ファイルとしては出さない）
+#   dashboard ブランチ：weekend_picks が書く買い目（picks.html）
+#   scripts/06_pipeline の dashboard.main：トップ（index.html）・過去の買い方（archive.html）
+# 毎時（中身が変わったときだけ公開）・買い目の更新の後・手動（いつも公開し直す）で動く。
+# このリポジトリは公開なので、ログには「OK／失敗」だけを出す（詳細は kb-project の logs ブランチ）。
+# 手順書：kb-project docs/06_pipeline/06_09_非公開化と暗号化ダッシュボード.md
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private kb-project (develop)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          persist-credentials: false
+      - name: Fetch picks (dashboard branch)
+        run: |
+          git clone -q --depth 1 --branch dashboard \
+            "https://x-access-token:${KB_TOKEN}@github.com/momokuomomo-crypto/kb-project.git" data 2>/dev/null \
+            || { mkdir -p data; echo "dashboard ブランチなし（site/ の初期値を使う）"; }
+      - name: Changed?
+        id: src
+        run: |
+          h="$( { git -C kb rev-parse HEAD:site HEAD:runner HEAD:config HEAD:scripts/06_pipeline/dashboard HEAD:data 2>/dev/null; \
+                  git -C data rev-parse HEAD 2>/dev/null; git rev-parse HEAD:notify; } | sha256sum | cut -c1-16)"
+          echo "hash=$h" >> "$GITHUB_OUTPUT"
+          live="$(curl -fsS "https://momokuomomo-crypto.github.io/kb-dashboard/build.txt?t=$(date +%s)" 2>/dev/null || true)"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$live" = "$h" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "変更なし"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.src.outputs.skip != '1'
+        with:
+          python-version: "3.12"
+      - name: Build and encrypt
+        if: steps.src.outputs.skip != '1'
+        run: |
+          pip install -q cryptography
+          mkdir -p "$RUNNER_TEMP/index"
+          (cd kb/scripts/06_pipeline && ../../runner/quiet.sh pages_index python -m dashboard.main "$RUNNER_TEMP/index")
+          kb/runner/quiet.sh pages_build python kb/runner/build_site.py --site kb/site --data data \
+            --index "$RUNNER_TEMP/index" --public . --out _site
+          echo "${{ steps.src.outputs.hash }}" > _site/build.txt
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.src.outputs.skip != '1'
+        with:
+          path: _site
+      - id: deploy
+        if: steps.src.outputs.skip != '1'
+        uses: actions/deploy-pages@v4
+      - name: Save logs (private)
+        if: always()
+        run: '[ -x kb/runner/save_logs.sh ] && kb/runner/save_logs.sh || true'

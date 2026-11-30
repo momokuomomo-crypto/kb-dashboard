@@ -1,0 +1,121 @@
+name: Weekend Picks (期待値派×騎手)
+
+# 週末の全レースから「期待値派×指定騎手」の複勝の買い目を出す（kb-project runner/picks/weekend.py）。
+# 買い目（picks.html・picks.json）は非公開の kb-project の dashboard ブランチに置き、
+# 続けて pages.yml が合言葉で暗号化したページとして公開する。コードとデータは kb-project（非公開）にあり、
+# このリポジトリ（公開）は動かすだけ。ログには「OK／失敗」だけを出す（詳細は kb-project の logs ブランチ）。
+#   金・土 20:00 JST：翌日分（前日発売のオッズ）
+#   土・日 9:00 / 12:00 JST：当日分を最新オッズで更新（発走20分前は live_odds.yml からも起動する）
+
+on:
+  schedule:
+    - cron: "7 11 * * 5,6"     # 金・土 20:07 JST
+    - cron: "37 11 * * 5,6"    # 金・土 20:37 JST
+    - cron: "7 0,3 * * 6,0"    # 土・日 9:07 / 12:07 JST
+  workflow_dispatch:
+    inputs:
+      dates:
+        description: "対象日（YYYYMMDD,カンマ区切り。省略時は今日と明日）"
+        required: false
+
+concurrency:
+  group: weekend-picks
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write  # 新しい買いが出たら Issue でメンションして知らせる（中身は書かない）
+  pages: write
+  id-token: write
+
+jobs:
+  picks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private kb-project (develop)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          persist-credentials: false
+      - name: Fetch jra-archive (private kb-project)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: jra-archive
+          path: archive
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Fetch picks (dashboard branch)
+        run: |
+          url="https://x-access-token:${KB_TOKEN}@github.com/momokuomomo-crypto/kb-project.git"
+          if ! git clone -q --depth 1 --branch dashboard "$url" data 2>/dev/null; then
+            # 初回だけ：site/ の初期値から dashboard ブランチを作る
+            mkdir -p data && cp kb/site/picks.html kb/site/picks.json data/
+            git -C data init -q && git -C data checkout -q --orphan dashboard && git -C data remote add origin "$url"
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q beautifulsoup4 requests
+      - name: Tests
+        working-directory: kb/runner/picks
+        run: ../quiet.sh picks_tests python -m unittest discover -s tests -q
+      - name: Picks
+        working-directory: kb/runner/picks
+        run: |
+          dates="$(jq -r '.inputs.dates // ""' "$GITHUB_EVENT_PATH")"
+          args="--archive $GITHUB_WORKSPACE/archive --out $GITHUB_WORKSPACE/data --notify-file $RUNNER_TEMP/notify.md"
+          if [ -n "$dates" ]; then args="$args --dates $dates"; fi
+          ../quiet.sh weekend_picks python -m weekend $args
+      - name: Save picks (private dashboard branch)
+        working-directory: data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add picks.html picks.json
+          git diff --cached --quiet && { echo "変更なし"; exit 0; }
+          git commit -q -m "週末の買い目を更新"
+          for i in 1 2 3; do
+            if git rev-parse -q --verify HEAD~1 >/dev/null; then git pull -q --rebase origin dashboard 2>/dev/null; fi
+            git push -q origin HEAD:dashboard 2>/dev/null && { echo "保存しました"; exit 0; }
+            sleep 5
+          done
+          echo "保存に失敗"; exit 1
+      - name: Notify app (買い通知 / Web Push)
+        if: success()
+        run: |
+          [ -f "$RUNNER_TEMP/notify.md" ] || { echo "通知なし"; exit 0; }
+          # 宛先と鍵は非公開の kb-project の config/notify.json（ログに出さない）
+          export NOTIFY_CONFIG="$(curl -fsS -H "Authorization: Bearer $KB_TOKEN" -H "Accept: application/vnd.github.raw" \
+            https://api.github.com/repos/momokuomomo-crypto/kb-project/contents/config/notify.json || echo '{}')"
+          cd notify && npm install --no-audit --no-fund --silent && node send.mjs "$RUNNER_TEMP/notify.md" || echo "::warning::アプリ通知を送れませんでした"
+      - name: Notify (Issue・中身なし)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f "$RUNNER_TEMP/notify.md" ] || { echo "通知なし"; exit 0; }
+          # このリポジトリは公開なので、Issue には買い目を書かない（中身は買い通知アプリと合言葉つきの買い目ページ）
+          gh label create 買い通知 --color 0b6e4f --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          for n in $(gh issue list --repo "$GITHUB_REPOSITORY" --label 買い通知 --state open --json number -q '.[].number'); do
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY" >/dev/null || true
+          done
+          printf '@%s 買い目が更新されました。中身は買い通知アプリか、買い目ページ（合言葉）で確認してください。\n\nhttps://momokuomomo-crypto.github.io/kb-dashboard/picks.html\n' \
+            "$GITHUB_REPOSITORY_OWNER" > "$RUNNER_TEMP/issue.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --label 買い通知 \
+            --title "買い通知 $(TZ=Asia/Tokyo date '+%m/%d %H:%M')" --body-file "$RUNNER_TEMP/issue.md" >/dev/null
+      - name: Save logs (private)
+        if: always()
+        run: kb/runner/save_logs.sh
+  pages:
+    needs: picks
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit

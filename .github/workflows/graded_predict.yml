@@ -1,0 +1,78 @@
+name: Graded Predict (重賞の5派予想・旧方式)
+
+# 旧 kb-project 06_race_day_predict.yml を移したもの（06_02 5章）。今週の重賞のうち今日以降のレースについて、
+# 出馬表と発売中のオッズから5派の評価を作り、非公開の kb-project develop の data/predictions/ に保存して、
+# トップページ（暗号化）を更新する。コード・データは kb-project（非公開）。ログには OK／失敗だけを出す。
+#   木・金・土 20:00（JST）／土・日・月 09:30・13:30（JST）
+
+on:
+  schedule:
+    - cron: "0 11 * * 4,5,6" # 20:00 JST（木・金・土）
+    - cron: "30 0 * * 0,1,6" # 09:30 JST（土・日・月）
+    - cron: "30 4 * * 0,1,6" # 13:30 JST（土・日・月）
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "この日以降の今週の重賞を対象にする（YYYY-MM-DD、省略時は今日）"
+        required: false
+
+concurrency:
+  group: kb-develop-writer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+    steps:
+      - name: Checkout private kb-project (develop)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -q pymupdf beautifulsoup4 requests playwright
+          python -m playwright install --with-deps chromium > /dev/null
+      - name: Predict this week's upcoming graded races
+        id: predict
+        continue-on-error: true
+        working-directory: kb/scripts/06_pipeline
+        run: |
+          date="$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")"
+          args=""
+          if [ -n "$date" ]; then args="--date $date"; fi
+          ../../runner/quiet.sh graded_predict python -m race_collector.main predict --upcoming $args
+      - name: Commit predictions (private develop)
+        if: always()
+        working-directory: kb
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/predictions data/dashboard
+          git diff --cached --quiet || git commit -q -m "data(06_02): 今週の重賞の予想を生成 [skip ci]"
+          for i in 1 2 3; do git pull -q --rebase origin develop && git push -q origin HEAD:develop && { echo "保存しました"; exit 0; }; sleep 5; done
+          exit 1
+      - name: Save logs (private)
+        if: always()
+        run: kb/runner/save_logs.sh
+      - name: Fail workflow if any race failed
+        if: steps.predict.outcome == 'failure'
+        run: exit 1
+  pages:
+    needs: predict
+    if: always()
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit

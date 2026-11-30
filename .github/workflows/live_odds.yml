@@ -1,0 +1,163 @@
+name: Live Odds (締切前オッズ)
+
+# 土・日・月 の開催日に、全レースの単勝・複勝オッズを、当日9時・12時と
+# 発走60分前・30分前・10分前・5分前・3分前に記録する。4騎手が乗るレースは発走20分前に
+# weekend_picks.yml を起動して買い目ページを最新オッズにする
+# （kb-project runner/picks/live_odds.py）。保存先は非公開の kb-project の odds-live ブランチ（ARCHIVE_TOKEN）。
+# 公開リポジトリなのでActionsは無料。1日を午前・午後の2つのジョブに分ける（1ジョブ6時間まで）。
+# 開催がない日はすぐ終わる。
+
+on:
+  schedule:
+    # 土・日・月の朝。GitHubの定時実行は数時間遅れることがあるので、ずらして何回か頼む
+    # （動いている間の分は順番待ちになり、後から動いた分は記録済みの時点を飛ばすだけ）
+    - cron: "7 21 * * 5,6,0"  # 6:07 JST
+    - cron: "37 21 * * 5,6,0" # 6:37 JST
+    - cron: "17 22 * * 5,6,0" # 7:17 JST
+    - cron: "47 22 * * 5,6,0" # 7:47 JST
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "対象日（YYYYMMDD、省略時は今日 JST）"
+        required: false
+
+concurrency:
+  group: live-odds
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write # 4騎手が乗るレースの発走20分前に weekend_picks.yml を起動する
+
+jobs:
+
+  morning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private kb-project (code)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install beautifulsoup4 requests
+      - name: Checkout private odds-live (kb-project)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: odds-live
+          path: odds
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          fetch-depth: 1
+      - name: Record
+        working-directory: kb/runner/picks
+        env:
+          UNTIL: "13:30"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          args="--out $GITHUB_WORKSPACE/odds --until $UNTIL --git-push"
+          if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then args="$args --date $(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")"; fi
+          ../quiet.sh live_odds python -m live_odds $args
+
+      - name: Save logs (private)
+        if: always()
+        env:
+          KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+        run: kb/runner/save_logs.sh
+  afternoon:
+    needs: morning
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private kb-project (code)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install beautifulsoup4 requests
+      - name: Checkout private odds-live (kb-project)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: odds-live
+          path: odds
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          fetch-depth: 1
+      - name: Record
+        working-directory: kb/runner/picks
+        env:
+          UNTIL: "17:30"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          args="--out $GITHUB_WORKSPACE/odds --until $UNTIL --git-push"
+          if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then args="$args --date $(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")"; fi
+          ../quiet.sh live_odds python -m live_odds $args
+
+      - name: Save logs (private)
+        if: always()
+        env:
+          KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+        run: kb/runner/save_logs.sh
+  evening:
+    # 定時実行は遅れたり抜けたりするので、当日の記録のあと20:05 JSTまで待って翌日の前日オッズも取る
+    # （live_odds_eve.yml と同じ。記録済みのレースは取らない）
+    needs: afternoon
+    if: always() && github.event.inputs.date == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private kb-project (code)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: develop
+          path: kb
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install beautifulsoup4 requests
+      - name: Wait until 20:05 JST
+        run: |
+          target=$(TZ=Asia/Tokyo date -d "today 20:05" +%s); now=$(date +%s)
+          if [ "$now" -lt "$target" ]; then sleep $((target - now)); fi
+      - name: Checkout private odds-live (kb-project)
+        uses: actions/checkout@v4
+        with:
+          repository: momokuomomo-crypto/kb-project
+          ref: odds-live
+          path: odds
+          token: ${{ secrets.ARCHIVE_TOKEN }}
+          fetch-depth: 1
+      - name: Record eve
+        working-directory: kb/runner/picks
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          ../quiet.sh live_odds python -m live_odds --out $GITHUB_WORKSPACE/odds --eve --git-push
+      - name: Save logs (private)
+        if: always()
+        env:
+          KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
+        run: kb/runner/save_logs.sh
