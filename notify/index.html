@@ -12,7 +12,7 @@ button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16p
 button.sec{background:transparent;color:var(--acc);border:1px solid var(--acc)}button:disabled{opacity:.5}
 textarea{width:100%;height:110px;font:12px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);color:var(--fg)}
 .st{font-weight:600}.ok{color:var(--ok)}.ng{color:var(--ng)}ol{padding-left:20px;margin:0}li{margin:4px 0}
-.log div{border-top:1px solid var(--line);padding:8px 0}.log div:first-child{border-top:0}.log small{color:var(--muted)}
+.log .it{border-top:1px solid var(--line);padding:8px 0;cursor:pointer}.log .it:first-child{border-top:0}.log small{color:var(--muted)}.log .lk{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.log .lk[hidden]{display:none}.log .lk a{display:inline-block;padding:6px 12px;border:1px solid var(--acc);border-radius:8px;text-decoration:none;font-size:14px}
 a{color:var(--acc)}
 </style></head><body><main>
 <h1>買い通知</h1>
@@ -42,7 +42,7 @@ a{color:var(--acc)}
 <div class="sub">Android の Chrome はそのまま使えます（メニュー →「ホーム画面に追加」もおすすめ）。</div>
 </div>
 
-<div class="card log"><h2>最近の通知</h2><div id="log" class="sub">まだありません</div></div>
+<div class="card log"><h2>最近の通知</h2><div class="sub">最新10件。押すと、買い目と購入ページへのボタンが出ます。</div><div id="log" class="sub">まだありません</div></div>
 
 <div class="card">競馬：<a href="../picks.html">買い目のページ</a> ・ <a href="https://www.ipat.jra.go.jp/">即PAT</a><br>競艇：<a href="https://momokuomomo-crypto.github.io/br-dashboard/">予想のページ</a> ・ <a href="https://spweb.brtb.jp/">テレボート</a></div>
 </main>
@@ -99,14 +99,30 @@ $("test").onclick = async () => {
     status("テスト通知を出しました", "ok");
   } catch (e) { status("テスト通知を出せませんでした: " + e.message, "ng"); }
 };
+const LINKS = {
+  "競馬": [["買い目を見る", "../picks.html"], ["即PATで買う", "https://www.ipat.jra.go.jp/"]],
+  "競艇": [["予想を見る", "https://momokuomomo-crypto.github.io/br-dashboard/"], ["テレボートで買う", "https://spweb.brtb.jp/"]],
+};
+function linksFor(n) {
+  const m = /^【([^】]+)】/.exec(n.title || "");
+  const list = (LINKS[m ? m[1] : "競馬"] || []).slice();
+  if (n.url && !list.some((l) => l[1] === n.url || n.url.endsWith(l[1].replace("../", "")))) list.push(["通知のリンク", n.url]);
+  return list;
+}
 async function showLog() {
   try {
     const c = await caches.open("kb-notify-log"); const r = await c.match("log"); const log = r ? await r.json() : [];
     if (!log.length) return;
     $("log").className = ""; $("log").innerHTML = "";
-    log.forEach((n) => { const d = document.createElement("div"); const t = new Date(n.at);
-      d.innerHTML = "<b></b><br><span></span><br><small></small>"; d.querySelector("b").textContent = n.title;
-      d.querySelector("span").textContent = n.body; d.querySelector("small").textContent = t.toLocaleString("ja-JP"); $("log").appendChild(d); });
+    log.slice(0, 10).forEach((n) => { const d = document.createElement("div"); const t = new Date(n.at);
+      d.className = "it";
+      d.innerHTML = "<b></b><br><span></span><br><small></small><div class='lk' hidden></div>"; d.querySelector("b").textContent = n.title;
+      d.querySelector("span").textContent = n.body; d.querySelector("small").textContent = t.toLocaleString("ja-JP");
+      const lk = d.querySelector(".lk");
+      linksFor(n).forEach(([label, href]) => { const a = document.createElement("a"); a.textContent = label; a.href = href;
+        if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener"; } a.onclick = (ev) => ev.stopPropagation(); lk.appendChild(a); });
+      d.onclick = () => { lk.hidden = !lk.hidden; };
+      $("log").appendChild(d); });
   } catch (_) {}
 }
 navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", showLog);
