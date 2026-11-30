@@ -6,13 +6,13 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 async function remember(n) {
-  // 最近の通知をアプリの画面に出すために20件まで残す
+  // 最近の通知をアプリの画面に出すために10件まで残す
   try {
     const c = await caches.open("kb-notify-log");
     const r = await c.match("log");
     const log = r ? await r.json() : [];
-    log.unshift({ title: n.title, body: n.body, at: new Date().toISOString() });
-    await c.put("log", new Response(JSON.stringify(log.slice(0, 20))));
+    log.unshift({ title: n.title, body: n.body, url: n.url || "", at: new Date().toISOString() });
+    await c.put("log", new Response(JSON.stringify(log.slice(0, 10))));
   } catch (_) {}
   const cs = await self.clients.matchAll({ type: "window" });
   cs.forEach((c) => c.postMessage("log"));
@@ -38,7 +38,7 @@ self.addEventListener("push", (e) => {
         { action: "picks", title: "買い目を見る" },
       ],
     }),
-    remember({ title, body }),
+    remember({ title, body, url: n.url }),
   ]));
 });
 
