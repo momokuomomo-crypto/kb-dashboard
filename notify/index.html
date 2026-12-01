@@ -109,6 +109,7 @@ function linksFor(n) {
   if (n.url && !list.some((l) => l[1] === n.url || n.url.endsWith(l[1].replace("../", "")))) list.push(["通知のリンク", n.url]);
   return list;
 }
+let openLatest = location.hash === "#latest";
 async function showLog() {
   try {
     const c = await caches.open("kb-notify-log"); const r = await c.match("log"); const log = r ? await r.json() : [];
@@ -123,8 +124,10 @@ async function showLog() {
         if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener"; } a.onclick = (ev) => ev.stopPropagation(); lk.appendChild(a); });
       d.onclick = () => { lk.hidden = !lk.hidden; };
       $("log").appendChild(d); });
+    if (openLatest) { openLatest = false; const f = $("log").querySelector(".lk"); if (f) f.hidden = false;
+      history.replaceState(null, "", location.pathname); $("log").scrollIntoView({ block: "start" }); }
   } catch (_) {}
 }
-navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", showLog);
+navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", (ev) => { if (ev.data === "open") openLatest = true; showLog(); });
 refresh();
 </script></body></html>
