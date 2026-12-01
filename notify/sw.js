@@ -44,6 +44,22 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = e.action === "picks" ? PICKS : (e.notification.data && e.notification.data.url) || IPAT;
-  e.waitUntil(self.clients.openWindow(url));
+  // ボタン（即PAT／買い目）を押したときだけリンク先へ。通知そのものを押したら買い通知アプリを開く。
+  if (e.action === "pat" || e.action === "picks") {
+    const url = e.action === "picks" ? PICKS : (e.notification.data && e.notification.data.url) || IPAT;
+    e.waitUntil(self.clients.openWindow(url));
+    return;
+  }
+  e.waitUntil(openApp());
 });
+
+async function openApp() {
+  const app = self.registration.scope; // .../kb-dashboard/notify/
+  const cs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const c = cs.find((w) => w.url.startsWith(app));
+  if (c) {
+    c.postMessage("open");
+    return c.focus();
+  }
+  return self.clients.openWindow(app + "#latest");
+}
