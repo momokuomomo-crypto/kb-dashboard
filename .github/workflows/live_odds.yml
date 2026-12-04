@@ -31,7 +31,40 @@ permissions:
 
 jobs:
 
+  wait1:
+    # GitHubの定時実行はこのリポジトリでは何時間も遅れたり抜けたりする（2026-12-04 金曜夜の分は動かなかった）。
+    # そこで前の晩の記録のあとにこのワークフローを自分で起動しておき、ここで朝6:00 JSTまで待つ
+    # （1ジョブ6時間までなので2つに分けて待つ）。日付を指定して手で動かしたときは待たない。
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - name: Wait until 06:00 JST
+        run: |
+          if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then exit 0; fi
+          h=$(TZ=Asia/Tokyo date +%-H); now=$(date +%s)
+          if [ "$h" -lt 6 ]; then target=$(TZ=Asia/Tokyo date -d "today 06:00" +%s)
+          elif [ "$h" -ge 18 ]; then target=$(TZ=Asia/Tokyo date -d "tomorrow 06:00" +%s)
+          else exit 0; fi
+          w=$((target - now)); [ "$w" -gt 19800 ] && w=19800
+          echo "wait ${w}s"; [ "$w" -gt 0 ] && sleep "$w" || true
+  wait2:
+    needs: wait1
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - name: Wait until 06:00 JST
+        run: |
+          if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then exit 0; fi
+          h=$(TZ=Asia/Tokyo date +%-H); now=$(date +%s)
+          if [ "$h" -lt 6 ]; then target=$(TZ=Asia/Tokyo date -d "today 06:00" +%s)
+          elif [ "$h" -ge 18 ]; then target=$(TZ=Asia/Tokyo date -d "tomorrow 06:00" +%s)
+          else exit 0; fi
+          w=$((target - now)); [ "$w" -gt 19800 ] && w=19800
+          echo "wait ${w}s"; [ "$w" -gt 0 ] && sleep "$w" || true
   morning:
+    needs: wait2
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -156,6 +189,18 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           ../quiet.sh live_odds python -m live_odds --out $GITHUB_WORKSPACE/odds --eve --git-push
+      - name: Start tomorrow (chain)
+        # 明日も開催がある（前日オッズが取れた）なら、明日の分をここから起動しておく（定時実行に頼らない）。
+        # あわせて前日20時の買い目（weekend_picks.yml）も念のため頼む。
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          next=$(TZ=Asia/Tokyo date -d tomorrow +%Y%m%d)
+          if [ -s "odds/odds_live/$next.csv" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/live_odds.yml/dispatches" -f ref=main && echo "chain $next"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/weekend_picks.yml/dispatches" -f ref=main -f "inputs[dates]=$next" || true
+          else echo "no races $next"; fi
       - name: Save logs (private)
         if: always()
         env:

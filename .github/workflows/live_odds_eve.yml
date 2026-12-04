@@ -6,6 +6,10 @@ name: Live Odds (前日20時)
 
 on:
   schedule:
+    # このリポジトリでは定時実行が何時間も遅れたり抜けたりするので、金曜は昼から何回か頼み、20:05 JSTまで待つ
+    - cron: "3 6 * * 5"  # 金 15:03 JST（20:05まで待つ）
+    - cron: "3 8 * * 5"  # 金 17:03 JST（同上）
+    - cron: "3 10 * * 5" # 金 19:03 JST（同上）
     - cron: "3 11 * * 5,6,0"  # 金・土・日 20:03 JST（毎時0分は混んで遅れやすい）
     - cron: "33 11 * * 5,6,0" # 20:33 JST（遅れ・取りこぼし対策。記録済みのレースは取らない）
     - cron: "13 12 * * 5,6,0" # 21:13 JST
@@ -16,17 +20,18 @@ on:
         required: false
 
 concurrency:
-  group: live-odds
+  group: live-odds-eve # live_odds.yml（当日の記録・翌朝待ち）と別にして、順番待ちで消し合わないようにする
   cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: write # 記録のあと、翌日の当日記録（live_odds.yml）と前日の買い目（weekend_picks.yml）を起動する
 
 jobs:
 
   eve:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - name: Checkout private kb-project (code)
@@ -41,6 +46,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install beautifulsoup4 requests
+      - name: Wait until 20:05 JST
+        run: |
+          if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then exit 0; fi
+          h=$(TZ=Asia/Tokyo date +%-H)
+          if [ "$h" -ge 14 ] && [ "$h" -lt 20 ]; then
+            w=$(( $(TZ=Asia/Tokyo date -d "today 20:05" +%s) - $(date +%s) )); echo "wait ${w}s"; sleep "$w"
+          fi
       - name: Checkout private odds-live (kb-project)
         uses: actions/checkout@v4
         with:
@@ -57,6 +69,24 @@ jobs:
           args="--out $GITHUB_WORKSPACE/odds --eve --git-push"
           if [ -n "$(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")" ]; then args="$args --date $(jq -r '.inputs.date // ""' "$GITHUB_EVENT_PATH")"; fi
           ../quiet.sh live_odds_eve python -m live_odds $args
+      - name: Start tomorrow (chain)
+        # 明日の当日記録（live_odds.yml）を、まだ動いていなければここから起動する（翌朝6:00まで待ってから記録）。
+        # あわせて前日20時の買い目（weekend_picks.yml）も念のため頼む。日付指定の手動実行では何もしない。
+        if: always() && github.event.inputs.date == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          next=$(TZ=Asia/Tokyo date -d tomorrow +%Y%m%d)
+          if [ ! -s "odds/odds_live/$next.csv" ]; then echo "no races $next"; exit 0; fi
+          active=0
+          for st in queued in_progress waiting pending requested; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/live_odds.yml/runs?status=$st&per_page=1" --jq .total_count)
+            active=$((active + n))
+          done
+          if [ "$active" -eq 0 ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/live_odds.yml/dispatches" -f ref=main && echo "chain $next"
+          else echo "live_odds already active ($active)"; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/weekend_picks.yml/dispatches" -f ref=main -f "inputs[dates]=$next" || true
       - name: Save logs (private)
         if: always()
         env:
