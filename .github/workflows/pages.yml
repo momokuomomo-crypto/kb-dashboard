@@ -73,9 +73,28 @@ jobs:
         if: steps.src.outputs.skip != '1'
         with:
           path: _site
-      - id: deploy
+      - id: deploy1
+        # GitHub側で「No artifacts named github-pages」と一時的に失敗することがある（2026-12-05 は31回中7回）。
+        # 失敗しても少し待ってやり直す（最大3回）。
         if: steps.src.outputs.skip != '1'
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+      - name: Wait before retry
+        if: steps.src.outputs.skip != '1' && steps.deploy1.outcome == 'failure'
+        run: sleep 30
+      - id: deploy2
+        if: steps.src.outputs.skip != '1' && steps.deploy1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before last retry
+        if: steps.src.outputs.skip != '1' && steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
+        run: sleep 60
+      - id: deploy3
+        if: steps.src.outputs.skip != '1' && steps.deploy1.outcome == 'failure' && steps.deploy2.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deploy
+        if: always() && steps.src.outputs.skip != '1'
+        run: echo "page_url=${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}" >> "$GITHUB_OUTPUT"
       - name: Save logs (private)
         if: always()
         run: '[ -x kb/runner/save_logs.sh ] && kb/runner/save_logs.sh || true'
