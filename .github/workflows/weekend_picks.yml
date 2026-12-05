@@ -4,6 +4,7 @@ name: Weekend Picks (期待値派×騎手)
 # 買い目（picks.html・picks.json）は非公開の kb-project の dashboard ブランチに置き、
 # 続けて pages.yml が合言葉で暗号化したページとして公開する。コードとデータは kb-project（非公開）にあり、
 # このリポジトリ（公開）は動かすだけ。ログには「OK／失敗」だけを出す（詳細は kb-project の logs ブランチ）。
+#   meyasu.html は4騎手の全馬の「何倍以上なら買い」一覧（同じ計算で毎回作り直す）。
 #   金・土 20:00 JST：翌日分（前日発売のオッズ）
 #   土・日 9:00 / 12:00 JST：当日分を最新オッズで更新（発走20分前は live_odds.yml からも起動する）
 
@@ -80,7 +81,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add picks.html picks.json
+          git add picks.html picks.json $(ls meyasu.html 2>/dev/null)
           git diff --cached --quiet && { echo "変更なし"; exit 0; }
           git commit -q -m "週末の買い目を更新"
           for i in 1 2 3; do
