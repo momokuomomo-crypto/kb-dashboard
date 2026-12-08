@@ -10,8 +10,8 @@ on:
     - cron: "3 6 * * 5"  # 金 15:03 JST（20:05まで待つ）
     - cron: "3 8 * * 5"  # 金 17:03 JST（同上）
     - cron: "3 10 * * 5" # 金 19:03 JST（同上）
-    - cron: "3 11 * * 5,6,0"  # 金・土・日 20:03 JST（毎時0分は混んで遅れやすい）
-    - cron: "33 11 * * 5,6,0" # 20:33 JST（遅れ・取りこぼし対策。記録済みのレースは取らない）
+    - cron: "3 11 * * 5,6,0,1"  # 金・土・日・月 20:03 JST（毎時0分は混んで遅れやすい。月は火曜開催のときだけ動く）
+    - cron: "33 11 * * 5,6,0,1" # 20:33 JST（遅れ・取りこぼし対策。記録済みのレースは取らない）
     - cron: "13 12 * * 5,6,0" # 21:13 JST
   workflow_dispatch:
     inputs:
@@ -28,8 +28,23 @@ permissions:
   actions: write # 記録のあと、翌日の当日記録（live_odds.yml）と前日の買い目（weekend_picks.yml）を起動する
 
 jobs:
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh tomorrow、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh tomorrow
 
   eve:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:

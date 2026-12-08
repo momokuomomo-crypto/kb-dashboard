@@ -6,13 +6,13 @@ name: JRA Archive (all races)
 # シークレット ARCHIVE_TOKEN = kb-project だけに Contents 読み書き権限を持つトークン。
 # コードは kb-project の runner/collector（非公開）。ログには OK／失敗だけを出す（詳細は kb-project の logs ブランチ）。JRAへは1秒1リクエストで取得する。
 # 開催日（土・日・月）の夜21時台に、その日までの直近8日分＋グレード補完＋新しい出走馬の血統（最大90分）。
-# 火曜朝にも予備で動く（定時実行は遅れたり抜けたりするため。取得済みのレースは取らない）。
+# 開催明けの朝7:37にも予備で動く（定時実行は遅れたり抜けたりするため。取得済みのレースは取らない）。
 
 on:
   schedule:
     - cron: "17 12 * * 6,0,1" # 土・日・月 21:17 JST（その日の全レース）
     - cron: "47 12 * * 6,0,1" # 21:47 JST（予備）
-    - cron: "37 22 * * 1"     # 火曜 7:37 JST（予備）
+    - cron: "37 22 * * 0,1"   # 月・火 7:37 JST（予備。前日が開催日のときだけ）
   workflow_dispatch:
     inputs:
       from:
@@ -33,8 +33,23 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh recent、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh recent
 
   archive:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:

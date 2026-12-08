@@ -1,6 +1,6 @@
 name: Graded Collect (重賞の入力フォルダ収集・旧方式)
 
-# 旧 kb-project 06_weekly_collect.yml を移したもの（06_02）。毎週火曜6:00（JST）に、直近1週間に確定した
+# 旧 kb-project 06_weekly_collect.yml を移したもの（06_02）。開催が終わった翌朝6:00（JST、ふつうは月曜・3日開催なら火曜）に、直近1週間に確定した
 # JRA重賞の入力フォルダ（url.txt・確定オッズPDF）を非公開の kb-project develop の data/input/ に作り、
 # 続けて分析（ci_batch_runner）して data/output/ に蓄積する。コード・データは kb-project（非公開）。
 # push には [skip ci] を付け、kb-project 側の 06_pipeline_batch（非公開の無料枠を使う）を起動しない。
@@ -8,7 +8,7 @@ name: Graded Collect (重賞の入力フォルダ収集・旧方式)
 
 on:
   schedule:
-    - cron: "0 21 * * 1" # 火曜 6:00 JST
+    - cron: "0 21 * * 0,1" # 月・火 6:00 JST（開催が終わった翌日だけ。3日開催なら火曜）
   workflow_dispatch:
     inputs:
       from:
@@ -28,7 +28,24 @@ permissions:
   id-token: write
 
 jobs:
+
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh after、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh after
+
   collect:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -95,7 +112,7 @@ jobs:
         if: steps.collect.outcome == 'failure' || steps.run_batch.outcome == 'failure'
         run: exit 1
   pages:
-    needs: collect
-    if: always()
+    needs: [gate, collect]
+    if: always() && needs.gate.outputs.run == 'true'
     uses: ./.github/workflows/pages.yml
     secrets: inherit
