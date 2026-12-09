@@ -1,6 +1,6 @@
 name: Live Odds (締切前オッズ)
 
-# 土・日・月 の開催日に、全レースの単勝・複勝オッズを、当日9時・12時と
+# 開催日（土・日と、.github/race_calendar.txt の祝日・月曜開催など）に、全レースの単勝・複勝オッズを、当日9時・12時と
 # 発走60分前・30分前・10分前・5分前・3分前に記録する。4騎手が乗るレースは発走20分前に
 # weekend_picks.yml を起動して買い目ページを最新オッズにする
 # （kb-project runner/picks/live_odds.py）。保存先は非公開の kb-project の odds-live ブランチ（ARCHIVE_TOKEN）。
@@ -30,11 +30,26 @@ permissions:
   actions: write # 4騎手が乗るレースの発走20分前に weekend_picks.yml を起動する
 
 jobs:
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh today、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh today
 
   wait1:
     # GitHubの定時実行はこのリポジトリでは何時間も遅れたり抜けたりする（2026-12-04 金曜夜の分は動かなかった）。
     # そこで前の晩の記録のあとにこのワークフローを自分で起動しておき、ここで朝6:00 JSTまで待つ
     # （1ジョブ6時間までなので2つに分けて待つ）。日付を指定して手で動かしたときは待たない。
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 345
     steps:
@@ -48,8 +63,8 @@ jobs:
           w=$((target - now)); [ "$w" -gt 19800 ] && w=19800
           echo "wait ${w}s"; [ "$w" -gt 0 ] && sleep "$w" || true
   wait2:
-    needs: wait1
-    if: always()
+    needs: [gate, wait1]
+    if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 345
     steps:
@@ -63,8 +78,8 @@ jobs:
           w=$((target - now)); [ "$w" -gt 19800 ] && w=19800
           echo "wait ${w}s"; [ "$w" -gt 0 ] && sleep "$w" || true
   morning:
-    needs: wait2
-    if: always()
+    needs: [gate, wait2]
+    if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -107,8 +122,8 @@ jobs:
           KB_TOKEN: ${{ secrets.ARCHIVE_TOKEN }}
         run: kb/runner/save_logs.sh
   afternoon:
-    needs: morning
-    if: always()
+    needs: [gate, morning]
+    if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -153,8 +168,8 @@ jobs:
   evening:
     # 定時実行は遅れたり抜けたりするので、当日の記録のあと20:05 JSTまで待って翌日の前日オッズも取る
     # （live_odds_eve.yml と同じ。記録済みのレースは取らない）
-    needs: afternoon
-    if: always() && github.event.inputs.date == ''
+    needs: [gate, afternoon]
+    if: always() && needs.gate.outputs.run == 'true' && github.event.inputs.date == ''
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:

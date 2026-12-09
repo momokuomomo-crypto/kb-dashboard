@@ -4,7 +4,7 @@ name: Pages (暗号化ダッシュボードを公開)
 #   site/（develop）：履歴・まとめ・シミュレーション・購入記録（bets.csv はページに埋め込み、ファイルとしては出さない）
 #   dashboard ブランチ：weekend_picks が書く買い目（picks.html）
 #   scripts/06_pipeline の dashboard.main：トップ（index.html）・過去の買い方（archive.html）
-# 毎時（中身が変わったときだけ公開）・買い目の更新の後・手動（いつも公開し直す）で動く。
+# 毎時（開催日の前後だけ。ほかの日は12時台の1回。中身が変わったときだけ公開）・買い目の更新の後・手動（いつも公開し直す）で動く。
 # このリポジトリは公開なので、ログには「OK／失敗」だけを出す（詳細は kb-project の logs ブランチ）。
 # 手順書：kb-project docs/06_pipeline/06_09_非公開化と暗号化ダッシュボード.md
 
@@ -20,7 +20,24 @@ permissions:
   id-token: write
 
 jobs:
+
+  gate:
+    # 定時実行は開催日の前日・当日・翌日は毎時、それ以外の日は12時台の1回だけ（月曜の集計などで中身が変わったときに出すため）（.github/raceday.sh pages、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh pages
+
   build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

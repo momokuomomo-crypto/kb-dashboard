@@ -3,11 +3,11 @@ name: Graded Predict (重賞の5派予想・旧方式)
 # 旧 kb-project 06_race_day_predict.yml を移したもの（06_02 5章）。今週の重賞のうち今日以降のレースについて、
 # 出馬表と発売中のオッズから5派の評価を作り、非公開の kb-project develop の data/predictions/ に保存して、
 # トップページ（暗号化）を更新する。コード・データは kb-project（非公開）。ログには OK／失敗だけを出す。
-#   木・金・土 20:00（JST）／土・日・月 09:30・13:30（JST）
+#   開催日の前日 20:00（JST）／開催日の 09:30・13:30（JST）
 
 on:
   schedule:
-    - cron: "0 11 * * 4,5,6" # 20:00 JST（木・金・土）
+    - cron: "0 11 * * 5,6,0" # 20:00 JST（金・土・日。翌日が開催のときだけ）
     - cron: "30 0 * * 0,1,6" # 09:30 JST（土・日・月）
     - cron: "30 4 * * 0,1,6" # 13:30 JST（土・日・月）
   workflow_dispatch:
@@ -26,7 +26,24 @@ permissions:
   id-token: write
 
 jobs:
+
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh auto、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh auto
+
   predict:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -72,7 +89,7 @@ jobs:
         if: steps.predict.outcome == 'failure'
         run: exit 1
   pages:
-    needs: predict
-    if: always()
+    needs: [gate, predict]
+    if: always() && needs.gate.outputs.run == 'true'
     uses: ./.github/workflows/pages.yml
     secrets: inherit

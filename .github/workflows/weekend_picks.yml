@@ -5,14 +5,14 @@ name: Weekend Picks (期待値派×騎手)
 # 続けて pages.yml が合言葉で暗号化したページとして公開する。コードとデータは kb-project（非公開）にあり、
 # このリポジトリ（公開）は動かすだけ。ログには「OK／失敗」だけを出す（詳細は kb-project の logs ブランチ）。
 #   meyasu.html は4騎手の全馬の「何倍以上なら買い」一覧（同じ計算で毎回作り直す）。
-#   金・土 20:00 JST：翌日分（前日発売のオッズ）
-#   土・日 9:00 / 12:00 JST：当日分を最新オッズで更新（発走20分前は live_odds.yml からも起動する）
+#   開催日の前日 20:00 JST：翌日分（前日発売のオッズ）
+#   開催日の 9:00 / 12:00 JST：当日分を最新オッズで更新（発走20分前は live_odds.yml からも起動する）
 
 on:
   schedule:
-    - cron: "7 11 * * 5,6"     # 金・土 20:07 JST
-    - cron: "37 11 * * 5,6"    # 金・土 20:37 JST
-    - cron: "7 0,3 * * 6,0"    # 土・日 9:07 / 12:07 JST
+    - cron: "7 11 * * 5,6,0"   # 金・土・日 20:07 JST（日は翌月曜が開催のときだけ）
+    - cron: "37 11 * * 5,6,0"  # 金・土・日 20:37 JST
+    - cron: "7 0,3 * * 6,0,1"  # 土・日・月 9:07 / 12:07 JST（月は開催のときだけ）
   workflow_dispatch:
     inputs:
       dates:
@@ -30,7 +30,24 @@ permissions:
   id-token: write
 
 jobs:
+
+  gate:
+    # 開催日の前日・当日・翌日だけ動かす（.github/raceday.sh auto、日程は .github/race_calendar.txt）。
+    # 手動実行・ほかのワークフローからの起動はいつでも動く。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: g
+        run: .github/raceday.sh auto
+
   picks:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
